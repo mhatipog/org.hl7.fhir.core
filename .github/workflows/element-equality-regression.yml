@@ -1,0 +1,53 @@
+name: Element equality regression
+on:
+  push:
+    branches:
+      - ci/element-deep-equality
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Confirm regression on original implementation
+        shell: bash
+        run: |
+          git checkout --detach 6344b1af45e409e82b587a8d9aed6aa9e157b0cb
+          status=0
+          mvn -B -ntp -fae -pl org.hl7.fhir.r5,org.hl7.fhir.services -am -Dtest=ElementEqualsDeepTest -Dsurefire.failIfNoSpecifiedTests=false test || status=$?
+          test "$status" -ne 0
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          for module in ('org.hl7.fhir.r5', 'org.hl7.fhir.services'):
+              reports = list(pathlib.Path(module, 'target/surefire-reports').glob('TEST-*ElementEqualsDeepTest.xml'))
+              assert len(reports) == 1, (module, reports)
+              root = ET.parse(reports[0]).getroot()
+              failures = {case.attrib['name'] for case in root.findall('testcase') if case.find('failure') is not None}
+              errors = {case.attrib['name'] for case in root.findall('testcase') if case.find('error') is not None}
+              assert int(root.attrib['tests']) == 4 and not errors, (module, root.attrib, errors)
+              assert failures == {'comparesAllPopulatedPropertiesInBothDirections', 'comparesNestedProperties', 'preservesEqualityWithUnpopulatedObjectModelProperties'}, (module, failures)
+              print(module, 'confirmed expected baseline failures:', sorted(failures))
+          PY
+      - name: Run regression tests against patched implementation
+        shell: bash
+        run: |
+          git checkout --detach 16e5c7c59ca23d385009f821fd04234434ac57bb
+          mvn -B -ntp -pl org.hl7.fhir.r5,org.hl7.fhir.services -am -Dtest=ElementEqualsDeepTest -Dsurefire.failIfNoSpecifiedTests=false test
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          for module in ('org.hl7.fhir.r5', 'org.hl7.fhir.services'):
+              reports = list(pathlib.Path(module, 'target/surefire-reports').glob('TEST-*ElementEqualsDeepTest.xml'))
+              assert len(reports) == 1, (module, reports)
+              root = ET.parse(reports[0]).getroot()
+              assert int(root.attrib['tests']) == 4 and all(int(root.attrib[k]) == 0 for k in ('failures','errors','skipped')), (module, root.attrib)
+              print(module, 'four regression tests passed')
+          PY

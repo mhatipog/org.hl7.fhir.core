@@ -1,0 +1,48 @@
+name: Verify upstream terminology failures
+on:
+  push:
+    branches:
+      - ci/element-deep-equality
+    paths:
+      - .github/workflows/element-equality-baseline.yml
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b1f0beaafb35bb2fc8d65e85d1a95553fed40823
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run failing test class on unmodified upstream
+        shell: bash
+        run: |
+          status=0
+          mvn -B -ntp -pl org.hl7.fhir.r5 -am -Dtest=SameUrlSupplementTests -Dsurefire.failIfNoSpecifiedTests=false test || status=$?
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          reports = list(pathlib.Path('org.hl7.fhir.r5/target/surefire-reports').glob('TEST-*SameUrlSupplementTests.xml'))
+          assert len(reports) == 1, reports
+          root = ET.parse(reports[0]).getroot()
+          failures = [(c.attrib['name'], c.find('failure').attrib.get('message', '')) for c in root.findall('testcase') if c.find('failure') is not None]
+          print('Baseline:', root.attrib, failures)
+          assert int(root.attrib['tests']) == 8 and int(root.attrib['errors']) == 0
+          assert len(failures) == 2, failures
+          assert {name.rsplit('[', 1)[-1] for name, _ in failures} == {'1]', '2]'}, failures
+          assert all('http://example.org/fhir/CodeSystem/colours' in message and 'could not be found' in message for _, message in failures), failures
+          print('Confirmed both failures on unmodified upstream')
+          PY
+          test "$status" -ne 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-terminology-reports
+          path: org.hl7.fhir.r5/target/surefire-reports/TEST-*SameUrlSupplementTests.xml
+          retention-days: 7

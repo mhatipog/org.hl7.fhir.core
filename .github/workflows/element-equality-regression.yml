@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - ci/element-deep-equality
+    paths:
+      - .github/workflows/element-equality-regression.yml
 permissions:
   contents: read
 jobs:

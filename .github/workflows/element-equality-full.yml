@@ -1,0 +1,51 @@
+name: Element equality module tests
+on:
+  push:
+    branches:
+      - ci/element-deep-equality
+    paths:
+      - .github/workflows/element-equality-full.yml
+permissions:
+  contents: read
+jobs:
+  module-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fe1cf40546e463cced08dc3c609dc60c242b1ae9
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Install reactor dependencies without running tests
+        run: mvn -B -ntp -pl org.hl7.fhir.r5,org.hl7.fhir.services -am -DskipTests install
+      - name: Run both module suites
+        run: mvn -B -ntp -fae -pl org.hl7.fhir.r5,org.hl7.fhir.services test
+      - name: Summarize actual test reports
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          for module in ('org.hl7.fhir.r5', 'org.hl7.fhir.services'):
+              reports = list(pathlib.Path(module, 'target/surefire-reports').glob('TEST-*.xml'))
+              totals = dict.fromkeys(('tests', 'failures', 'errors', 'skipped'), 0)
+              for report in reports:
+                  root = ET.parse(report).getroot()
+                  for key in totals:
+                      totals[key] += int(root.attrib.get(key, 0))
+                  if int(root.attrib.get('failures', 0)) or int(root.attrib.get('errors', 0)):
+                      print(report.name, root.attrib)
+              print(module, len(reports), 'reports', totals)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surefire-reports
+          path: |
+            org.hl7.fhir.r5/target/surefire-reports/TEST-*.xml
+            org.hl7.fhir.services/target/surefire-reports/TEST-*.xml
+          retention-days: 7
